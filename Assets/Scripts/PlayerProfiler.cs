@@ -2,71 +2,109 @@ using UnityEngine;
 
 public class PlayerProfiler : MonoBehaviour
 {
-    [Header("Telemetry Metrics")]
+    [Header("Telemetry Profiler")]
     public int totalShots = 0;
     public int totalHits = 0;
-    public float currentAccuracy = 0f;
-    public float rollingReactionTime = 0f;
+    public float rollingAccuracy = 0.5f;
+    public float avgReactionTime = 0.8f;
     public int consecutiveHits = 0;
 
-    [Header("AI Evaluation Settings")]
+    [Header("Reinforcement Learning Bandit Agent")]
     [SerializeField] private TargetSpawner spawner;
-    [SerializeField] private float evaluationWindow = 4.0f;
-    private float evalTimer = 0f;
+    [SerializeField] private float stepInterval = 4.0f;
+    [SerializeField] private float epsilon = 0.15f; // Exploration rate
+    [SerializeField] private float learningRate = 0.2f;
 
-    public void RecordShot(bool hit, float targetLifetime = 0f)
+    // Action Space Discretization: [SpawnIntervalMultiplier, SpeedMultiplier, BombProbability]
+    private readonly float[][] actionSpace = new float[][]
+    {
+        new float[] { 1.3f, 0.85f, 0.05f }, // Action 0: Casual (Easing)
+        new float[] { 1.0f, 1.00f, 0.10f }, // Action 1: Balanced (Standard)
+        new float[] { 0.8f, 1.20f, 0.20f }, // Action 2: Intense (Hard)
+        new float[] { 0.65f, 1.40f, 0.30f } // Action 3: Expert (Max Flow Challenge)
+    };
+
+    private float[] qValues = new float[4];
+    private int lastSelectedAction = 1;
+    private float stepTimer = 0f;
+    private int windowShots = 0;
+    private int windowHits = 0;
+
+    public void RecordShot(bool hit, float reactionDuration = 0f)
     {
         totalShots++;
+        windowShots++;
+
         if (hit)
         {
             totalHits++;
+            windowHits++;
             consecutiveHits++;
-            rollingReactionTime = rollingReactionTime == 0f ? targetLifetime : Mathf.Lerp(rollingReactionTime, targetLifetime, 0.25f);
+            if (reactionDuration > 0f)
+                avgReactionTime = Mathf.Lerp(avgReactionTime, reactionDuration, 0.2f);
         }
         else
         {
             consecutiveHits = 0;
         }
 
-        currentAccuracy = totalShots > 0 ? (float)totalHits / totalShots : 0f;
+        rollingAccuracy = (float)totalHits / totalShots;
     }
 
     private void Update()
     {
-        evalTimer += Time.deltaTime;
-        if (evalTimer >= evaluationWindow)
+        stepTimer += Time.deltaTime;
+        if (stepTimer >= stepInterval)
         {
-            RunLocalAIInference();
-            evalTimer = 0f;
+            RunBanditLearningStep();
+            stepTimer = 0f;
         }
     }
 
-    private void RunLocalAIInference()
+    private void RunBanditLearningStep()
     {
-        if (totalShots < 3 || spawner == null) return;
+        if (spawner == null || windowShots == 0) return;
 
-        // Player Flow State Assessment
-        // Case 1: High skill / Flow state -> Increase challenge
-        if (currentAccuracy >= 0.70f || consecutiveHits >= 4)
+        // 1. Calculate Policy Reward
+        // Optimal engagement occurs when player accuracy is ~65% (Flow State Zone)
+        float windowAccuracy = (float)windowHits / windowShots;
+        float accuracyError = Mathf.Abs(windowAccuracy - 0.65f);
+
+        // Gaussian Flow Reward Formulation
+        float reward = Mathf.Exp(-Mathf.Pow(accuracyError / 0.25f, 2.0f)) + (consecutiveHits * 0.05f);
+
+        // 2. Q-Learning Value Update
+        qValues[lastSelectedAction] += learningRate * (reward - qValues[lastSelectedAction]);
+        Debug.Log($"<color=#38bdf8>[RL AGENT]</color> Action {lastSelectedAction} | Reward: {reward:F2} | Q-Val: {qValues[lastSelectedAction]:F2}");
+
+        // 3. Epsilon-Greedy Action Selection Policy
+        if (Random.value < epsilon)
         {
-            spawner.ApplyDifficultyVector(
-                spawnRateMultiplier: 0.8f,   // Faster spawns
-                speedMultiplier: 1.25f,      // Faster glides
-                bombProbability: 0.25f       // Introduce bombs
-            );
-            GameManager.Instance.SetDrainInterval(1.8f);
-            Debug.Log("<color=#38bdf8>[AI AGENT]</color> State: MASTER. Difficulty scaled up.");
+            // Explore
+            lastSelectedAction = Random.Range(0, actionSpace.Length);
         }
-        // Case 2: Player Struggling -> Ease challenge
-        else if (currentAccuracy < 0.40f)
+        else
         {
-            spawner.ApplyDifficultyVector(
-                spawnRateMultiplier: 1.3f,   // Slower spawns
-                speedMultiplier: 0.8f,       // Slower glides
-                bombProbability: 0.05f       // Fewer bombs
-            );
-            GameManager.Instance.SetDrainInterval(2.5f);
-            Debug.Log("<color=#fb923c>[AI AGENT]</color> State: STRUGGLING. Difficulty scaled down.");
+            // Exploit: Select action with maximum expected Q-value
+            int bestAction = 0;
+            float maxQ = qValues[0];
+            for (int i = 1; i < qValues.Length; i++)
+            {
+                if (qValues[i] > maxQ)
+                {
+                    maxQ = qValues[i];
+                    bestAction = i;
+                }
+            }
+            lastSelectedAction = bestAction;
         }
+
+        // 4. Apply Action Vector to Environment
+        float[] selectedPolicy = actionSpace[lastSelectedAction];
+        spawner.ApplyDifficultyVector(selectedPolicy[0], selectedPolicy[1], selectedPolicy[2]);
+
+        // Reset window counters
+        windowShots = 0;
+        windowHits = 0;
     }
 }
