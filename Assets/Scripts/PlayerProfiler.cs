@@ -1,70 +1,72 @@
 using UnityEngine;
-using System.Collections.Generic;
 
 public class PlayerProfiler : MonoBehaviour
 {
-    [Header("ACL Feature Monitoring Status")]
-    public Vector2 minReachBounds = new Vector2(0f, 0f);
-    public Vector2 maxReachBounds = new Vector2(0f, 0f);
-    public float runningAverageVelocity = 0.0f;
-    public float fatigueIndex = 0.0f;
-    public float lateralHandBias = 0.5f;
+    [Header("Telemetry Metrics")]
+    public int totalShots = 0;
+    public int totalHits = 0;
+    public float currentAccuracy = 0f;
+    public float rollingReactionTime = 0f;
+    public int consecutiveHits = 0;
 
-    private List<float> rightHandSpeedWindow = new List<float>();
-    private List<float> leftHandSpeedWindow = new List<float>();
-    private int maxWindowSize = 60;
-    private float baselinePeakVelocity = 0.0f;
-    private float exponentialMovingAlpha = 0.05f;
+    [Header("AI Evaluation Settings")]
+    [SerializeField] private TargetSpawner spawner;
+    [SerializeField] private float evaluationWindow = 4.0f;
+    private float evalTimer = 0f;
 
-    public void UpdatePlayerTelemetryProfile(int handId, Vector3 spatialPos, float velX, float velY)
+    public void RecordShot(bool hit, float targetLifetime = 0f)
     {
-        float currentSpeedMag = Mathf.Sqrt(velX * velX + velY * velY);
-
-        minReachBounds.x = Mathf.Min(minReachBounds.x, spatialPos.x);
-        minReachBounds.y = Mathf.Min(minReachBounds.y, spatialPos.y);
-        maxReachBounds.x = Mathf.Max(maxReachBounds.x, spatialPos.x);
-        maxReachBounds.y = Mathf.Max(maxReachBounds.y, spatialPos.y);
-
-        List<float> targetHandWindow = (handId == 0) ? rightHandSpeedWindow : leftHandSpeedWindow;
-        targetHandWindow.Add(currentSpeedMag);
-
-        if (targetHandWindow.Count > maxWindowSize)
-            targetHandWindow.RemoveAt(0);
-
-        float avgSpeed = 0f;
-        foreach (float val in targetHandWindow) avgSpeed += val;
-        avgSpeed = targetHandWindow.Count > 0 ? avgSpeed / targetHandWindow.Count : 0f;
-
-        if (handId == 0)
+        totalShots++;
+        if (hit)
         {
-            if (currentSpeedMag > baselinePeakVelocity)
-                baselinePeakVelocity = currentSpeedMag;
-
-            runningAverageVelocity = (exponentialMovingAlpha * avgSpeed) + ((1.0f - exponentialMovingAlpha) * runningAverageVelocity);
-
-            if (baselinePeakVelocity > 0.5f)
-            {
-                float calculatedFatigue = 1.0f - (runningAverageVelocity / baselinePeakVelocity);
-                fatigueIndex = Mathf.Clamp(calculatedFatigue, 0.0f, 1.0f);
-            }
+            totalHits++;
+            consecutiveHits++;
+            rollingReactionTime = rollingReactionTime == 0f ? targetLifetime : Mathf.Lerp(rollingReactionTime, targetLifetime, 0.25f);
+        }
+        else
+        {
+            consecutiveHits = 0;
         }
 
-        CalculateLateralHandBias();
+        currentAccuracy = totalShots > 0 ? (float)totalHits / totalShots : 0f;
     }
 
-    private void CalculateLateralHandBias()
+    private void Update()
     {
-        float rightAvg = GetWindowAverage(rightHandSpeedWindow);
-        float leftAvg = GetWindowAverage(leftHandSpeedWindow);
-
-        if ((rightAvg + leftAvg) > 0f)
-            lateralHandBias = rightAvg / (rightAvg + leftAvg);
+        evalTimer += Time.deltaTime;
+        if (evalTimer >= evaluationWindow)
+        {
+            RunLocalAIInference();
+            evalTimer = 0f;
+        }
     }
 
-    private float GetWindowAverage(List<float> win)
+    private void RunLocalAIInference()
     {
-        float sum = 0f;
-        foreach (float f in win) sum += f;
-        return win.Count > 0 ? sum / win.Count : 0f;
+        if (totalShots < 3 || spawner == null) return;
+
+        // Player Flow State Assessment
+        // Case 1: High skill / Flow state -> Increase challenge
+        if (currentAccuracy >= 0.70f || consecutiveHits >= 4)
+        {
+            spawner.ApplyDifficultyVector(
+                spawnRateMultiplier: 0.8f,   // Faster spawns
+                speedMultiplier: 1.25f,      // Faster glides
+                bombProbability: 0.25f       // Introduce bombs
+            );
+            GameManager.Instance.SetDrainInterval(1.8f);
+            Debug.Log("<color=#38bdf8>[AI AGENT]</color> State: MASTER. Difficulty scaled up.");
+        }
+        // Case 2: Player Struggling -> Ease challenge
+        else if (currentAccuracy < 0.40f)
+        {
+            spawner.ApplyDifficultyVector(
+                spawnRateMultiplier: 1.3f,   // Slower spawns
+                speedMultiplier: 0.8f,       // Slower glides
+                bombProbability: 0.05f       // Fewer bombs
+            );
+            GameManager.Instance.SetDrainInterval(2.5f);
+            Debug.Log("<color=#fb923c>[AI AGENT]</color> State: STRUGGLING. Difficulty scaled down.");
+        }
     }
 }

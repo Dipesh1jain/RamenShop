@@ -122,10 +122,10 @@ public class GunController : MonoBehaviour
     private void ShootUniversalRaycast(Vector3 screenPixelPos)
     {
         if (gameCamera == null) return;
+        if (GameManager.Instance != null && GameManager.Instance.isGameOver) return;
 
         Ray ray = gameCamera.ScreenPointToRay(screenPixelPos);
 
-        // 1. Check standard 3D Colliders (Spheres / Mesh colliders)
         RaycastHit hit;
         if (Physics.SphereCast(ray, 1.2f, out hit, raycastDistance))
         {
@@ -133,13 +133,9 @@ public class GunController : MonoBehaviour
             return;
         }
 
-        // 2. Fallback check for 2D colliders
-        RaycastHit2D hit2D = Physics2D.GetRayIntersection(ray, Mathf.Infinity);
-        if (hit2D.collider != null)
-        {
-            TriggerHit(hit2D.collider.gameObject);
-            return;
-        }
+        // Record miss to PlayerProfiler
+        PlayerProfiler profiler = FindFirstObjectByType<PlayerProfiler>();
+        if (profiler != null) profiler.RecordShot(false);
 
         Debug.Log("<color=#ef4444>[SHOT MISSED]</color>");
     }

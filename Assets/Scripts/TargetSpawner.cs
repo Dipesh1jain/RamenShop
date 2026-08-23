@@ -3,84 +3,89 @@ using System.Collections;
 
 public class TargetSpawner : MonoBehaviour
 {
-    [Header("Target Prefab")]
-    [SerializeField] private GameObject targetPrefab;
-    [SerializeField] private float spawnInterval = 1.2f;
+    [Header("Prefabs")]
+    [SerializeField] private GameObject standardTargetPrefab;
+    [SerializeField] private GameObject bombPrefab;
 
-    [Header("Pop-Up Grid Parameters")]
+    [Header("Current Dynamic Parameters")]
+    [SerializeField] private float baseSpawnInterval = 1.3f;
+    [SerializeField] private float baseGlideSpeed = 4.0f;
+    [SerializeField] private float bombChance = 0.10f;
+
+    [Header("Spawn Boundaries")]
     [SerializeField] private Vector2 xRange = new Vector2(-6f, 6f);
-    [SerializeField] private Vector2 yRange = new Vector2(-3f, 3.5f);
-    [SerializeField] private float popupDuration = 2.5f;
+    [SerializeField] private Vector2 yRange = new Vector2(-2.5f, 3.5f);
 
-    [Header("Glide Movement Speed")]
-    [SerializeField] private float glideSpeed = 4.0f;
+    private float currentInterval;
+    private float currentSpeed;
 
     private void Start()
     {
-        StartCoroutine(SpawnerRoutine());
+        currentInterval = baseSpawnInterval;
+        currentSpeed = baseGlideSpeed;
+        StartCoroutine(SpawnLoop());
     }
 
-    private IEnumerator SpawnerRoutine()
+    private IEnumerator SpawnLoop()
     {
         yield return new WaitForSeconds(1.0f);
 
         while (true)
         {
-            SpawnNewTarget();
-            yield return new WaitForSeconds(spawnInterval);
+            if (GameManager.Instance != null && !GameManager.Instance.isGameOver)
+            {
+                SpawnTargetEntity();
+            }
+            yield return new WaitForSeconds(currentInterval);
         }
     }
 
-    private void SpawnNewTarget()
+    private void SpawnTargetEntity()
     {
-        if (targetPrefab == null) return;
+        bool spawnBomb = (bombPrefab != null) && (Random.value < bombChance);
+        GameObject prefabToSpawn = spawnBomb ? bombPrefab : standardTargetPrefab;
 
-        // 50% chance for Pop-Up Target, 50% for Horizontal Glider
-        bool isGlider = Random.value > 0.5f;
+        if (prefabToSpawn == null) return;
+
+        bool isGlider = Random.value > 0.4f;
 
         if (isGlider)
         {
-            SpawnGlidingTarget();
+            bool fromLeft = Random.value > 0.5f;
+            float startX = fromLeft ? xRange.x - 2f : xRange.y + 2f;
+            float targetY = Random.Range(yRange.x, yRange.y);
+            float dir = fromLeft ? 1f : -1f;
+
+            GameObject obj = Instantiate(prefabToSpawn, new Vector3(startX, targetY, 0f), Quaternion.identity);
+            StartCoroutine(GlideRoutine(obj, dir, currentSpeed));
         }
         else
         {
-            SpawnPopupTarget();
+            float posX = Random.Range(xRange.x, xRange.y);
+            float posY = Random.Range(yRange.x, yRange.y);
+
+            GameObject obj = Instantiate(prefabToSpawn, new Vector3(posX, posY, 0f), Quaternion.identity);
+            Destroy(obj, 2.5f);
         }
     }
 
-    private void SpawnPopupTarget()
+    private IEnumerator GlideRoutine(GameObject obj, float dir, float speed)
     {
-        float posX = Random.Range(xRange.x, xRange.y);
-        float posY = Random.Range(yRange.x, yRange.y);
-
-        GameObject target = Instantiate(targetPrefab, new Vector3(posX, posY, 0f), Quaternion.identity);
-        Destroy(target, popupDuration);
-    }
-
-    private void SpawnGlidingTarget()
-    {
-        bool fromLeft = Random.value > 0.5f;
-        float startX = fromLeft ? xRange.x - 2f : xRange.y + 2f;
-        float targetY = Random.Range(yRange.x, yRange.y);
-        float direction = fromLeft ? 1f : -1f;
-
-        GameObject target = Instantiate(targetPrefab, new Vector3(startX, targetY, 0f), Quaternion.identity);
-        StartCoroutine(GlideRoutine(target, direction));
-    }
-
-    private IEnumerator GlideRoutine(GameObject target, float direction)
-    {
-        float aliveTime = 0f;
-        while (target != null && aliveTime < 5.0f)
+        float timer = 0f;
+        while (obj != null && timer < 5.0f)
         {
-            target.transform.position += Vector3.right * direction * glideSpeed * Time.deltaTime;
-            aliveTime += Time.deltaTime;
+            obj.transform.position += Vector3.right * dir * speed * Time.deltaTime;
+            timer += Time.deltaTime;
             yield return null;
         }
 
-        if (target != null)
-        {
-            Destroy(target);
-        }
+        if (obj != null) Destroy(obj);
+    }
+
+    public void ApplyDifficultyVector(float spawnRateMultiplier, float speedMultiplier, float bombProbability)
+    {
+        currentInterval = Mathf.Clamp(baseSpawnInterval * spawnRateMultiplier, 0.5f, 2.5f);
+        currentSpeed = Mathf.Clamp(baseGlideSpeed * speedMultiplier, 2.5f, 8.0f);
+        bombChance = Mathf.Clamp(bombProbability, 0.0f, 0.4f);
     }
 }
